@@ -1,0 +1,33 @@
+# winterm — Beispielkonfiguration.
+# Kopieren nach %USERPROFILE%\.winterm\config.yml oder neben die winterm.exe.
+# (Pfade mit \ oder / möglich; Backslashes in Quotes als \\ schreiben.)
+
+default_shell: powershell
+
+shells:
+  - id: powershell
+    label: "PowerShell 7"
+    command: "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+  - id: cmd
+    label: "Eingabeaufforderung"
+    command: "C:\\Windows\\System32\\cmd.exe"
+  - id: gitbash
+    label: "Git Bash"
+    command: "C:\\Program Files\\Git\\bin\\bash.exe"
+    args: ["-i", "-l"]
+
+font:
+  family: "Cascadia Mono"   # Fallback-Kette (Task 003): Cascadia Mono → Consolas → Courier New
+  size: 14
+  ligatures: false          # 'liga'-Feature (Fira Code); Shaping mit us_006, sonst nur geloggt
+
+window:
+  cols: 120                 # initiale Terminalgröße in Zellen
+  rows: 30
+
+scrollback:
+  lines: 1000          # Zeilen-Scrollback (kleiner = schneller bei TUIs)
+  alt_screen: false    # eigener Puffer für vim/less & Co.
+
+log:
+  trace: false         # VT-Sequenz-TRACE ins Log (bug_001: CSIK-Flut) — Default aus

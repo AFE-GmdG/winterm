@@ -1,0 +1,59 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [develop, stable]
+    tags: ['v*']
+  pull_request:
+    branches: [develop, stable]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-win64:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure (win32-msvc)
+        run: cmake --preset win32-msvc
+
+      - name: Build (Release x64)
+        run: cmake --build --preset win32-msvc
+
+      - name: Run unit tests (CTest)
+        run: ctest --test-dir build/win32-msvc -C Release --output-on-failure
+
+      - name: Run TUI benchmark
+        run: .\build\win32-msvc\tests\Release\bench_tui.exe
+
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build\win32-msvc\Release\winterm.exe dist\
+          Copy-Item config.yml.example dist\
+          Copy-Item LICENSE dist\
+          Copy-Item README.md dist\
+          Compress-Archive -Path dist\* -DestinationPath "winterm-${{ github.ref_name }}-win64.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: winterm-${{ github.ref_name }}-win64
+          path: |
+            winterm-${{ github.ref_name }}-win64.zip
+            build/win32-msvc/Release/winterm.exe
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            winterm-${{ github.ref_name }}-win64.zip
+            build/win32-msvc/Release/winterm.exe

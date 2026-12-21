@@ -1,0 +1,22 @@
+# Build-Artefakte (CMake, Ninja)
+build/
+out/
+cmake-build-*/
+
+# kompilierte Binaries (werden auf der Windows-Seite gebaut)
+*.exe
+*.obj
+*.pdb
+*.ilk
+
+# IDE / Editor
+.vs/
+.vscode/
+.idea/
+*.user
+
+# OS-Müll
+Thumbs.db
+Desktop.ini
+# Harness-State (Corund-Agent)
+.corund/

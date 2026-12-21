@@ -1,0 +1,56 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24 },
+  "configurePresets": [
+    {
+      "name": "win32-cross",
+      "displayName": "Windows x64 (WSL Cross-Compile, mingw-w64)",
+      "description": "Ninja + mingw-w64 GCC 13.2, statisches CRT-Linking",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/mingw-w64-x86_64.toolchain.cmake",
+        "CMAKE_BUILD_TYPE": "Release",
+        "MINGW_ROOT": "$env{HOME}/opt/mingw",
+        "WINTERM_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "win32-msvc",
+      "displayName": "Windows x64 (Native MSVC, VS 2022)",
+      "description": "Visual Studio 17 2022 (x64, MSVC) mit nativem Windows SDK",
+      "generator": "Visual Studio 17 2022",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "WINTERM_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "win32-cross",
+      "configurePreset": "win32-cross"
+    },
+    {
+      "name": "win32-msvc",
+      "displayName": "Windows x64 MSVC (Release)",
+      "configurePreset": "win32-msvc",
+      "configuration": "Release"
+    },
+    {
+      "name": "win32-msvc-debug",
+      "displayName": "Windows x64 MSVC (Debug)",
+      "configurePreset": "win32-msvc",
+      "configuration": "Debug"
+    }
+  ]
+}
