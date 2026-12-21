@@ -107,6 +107,7 @@ private:
     std::vector<std::vector<Vertex>> row_cache_;
     int cache_cols_ = 0, cache_rows_ = 0, cache_cw_ = 0, cache_ch_ = 0;
     int cache_vp_w_ = 0, cache_vp_h_ = 0, cache_atlas_w_ = 0, cache_atlas_h_ = 0;
+    uint64_t cache_atlas_gen_ = 0;
     int cache_scroll_offset_ = -1;
     bool cache_ligatures_ = false;
     bool cache_has_cursor_ = false;

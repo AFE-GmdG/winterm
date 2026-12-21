@@ -94,6 +94,7 @@ public:
     ID3D11ShaderResourceView* atlas_srv() const { return atlas_srv_; }
     int atlas_w() const { return atlas_w_; }
     int atlas_h() const { return atlas_h_; }
+    uint64_t atlas_generation() const { return atlas_generation_; }
 
 private:
     enum Style : uint8_t { NORMAL = 0, BOLD = 1, ITALIC = 2, BOLD_ITALIC = 3 };
@@ -125,6 +126,8 @@ private:
     bool create_atlas(int w, int h);
     // Alle gecachten Glyphen neu packen (nach Atlas-Wachstum).
     void rebuild_atlas();
+    // Bei vollem 2048x2048-Atlas: Cache + CPU-Shadow leeren (Eviction).
+    void reset_atlas();
 
     ID3D11Device* device_ = nullptr;
     ID3D11DeviceContext* ctx_ = nullptr;
@@ -153,6 +156,7 @@ private:
     bool atlas_dirty_ = false;       // Shadow geändert → Upload bei flush_atlas() fällig
     bool atlas_upload_logged_ = false;
     int atlas_w_ = 0, atlas_h_ = 0;
+    uint64_t atlas_generation_ = 1;
     int cursor_x_ = 1, cursor_y_ = 1, row_h_ = 0; // Shelf-Allocator (1px Rand)
     int fail_logged_ = 0;   // Rate-Limit für pack_glyph-Fehlschlag-Diagnose
 

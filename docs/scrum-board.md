@@ -68,3 +68,9 @@ Dateibasiertes DevOps-Board. **Pflege-Regeln:**
 | ID | Titel | Branch | Status |
 |---|---|---|---|
 | [bug_001](bugs/bug_001_resize_poll_spam.md) | Resize-Poll-Spam im Log (250ms-Welle, CSIK-Flut) | — | `done` (us_004 Task 005, Log 9080) |
+| [bug_002](bugs/bug_002_glyph_atlas_overflow.md) | Glyphen-Atlas-Überlauf bei vielen Unicode-Zeichen | `bugfixes-002-005` | `done` (v1.0.2) |
+| [bug_003](bugs/bug_003_vt_csi_rep_missing.md) | Fehlende `CSI b` (`REP`) Sequenz (durchscheinender Hintergrund) | `bugfixes-002-005` | `done` (v1.0.2) |
+| [bug_004](bugs/bug_004_vt_queries_decrqm_osc10_11.md) | `DECRQM` (`?2026$p`) und `OSC 10/11` Farb-Abfragen unbeantwortet | `bugfixes-002-005` | `done` (v1.0.2) |
+| [bug_005](bugs/bug_005_backspace_del_mapping.md) | Backspace sendet `0x08` (`BS`) statt `0x7F` (`DEL`) | `bugfixes-002-005` | `done` (v1.0.2) |
+| [bug_006](bugs/bug_006_lf_resets_column.md) | `LF` (`\n`) setzt Cursor-Spalte auf `0` (`cud1=^J`) | `bugfixes-002-005` | `done` (v1.0.2) |
+| [bug_007](bugs/bug_007_selection_with_wheel_scroll.md) | Markieren + gleichzeitiges Mausrad-Scrollen | `bugfixes-002-005` | `done` (v1.0.2) |

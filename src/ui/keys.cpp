@@ -60,6 +60,11 @@ std::u16string key_to_vt(UINT vk, bool key_up, bool ctrl, bool alt, bool shift,
     case VK_SPACE:
         if (ctrl && !alt) return std::u16string(1, u'\0');
         return {};
+    case VK_BACK:
+        if (ctrl && !alt) return std::u16string(1, u'\x08');
+        if (alt && !ctrl) return u"\x1b\x7f";
+        if (!ctrl && !alt) return std::u16string(1, u'\x7f');
+        return {};
     // Home/End.
     case VK_HOME: return csi_mod(m, u"H");
     case VK_END: return csi_mod(m, u"F");

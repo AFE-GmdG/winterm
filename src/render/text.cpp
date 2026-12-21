@@ -449,6 +449,29 @@ void Text::rebuild_atlas() {
     }
 }
 
+void Text::reset_atlas() {
+    for (auto& e : entries_) e.face = nullptr;
+    entries_.clear();
+    cache_.clear();
+    cluster_entries_.clear();
+    cluster_cache_.clear();
+    for (int s = 0; s < 4; ++s)
+        for (int c = 0; c < 128; ++c)
+            ascii_cache_[s][c] = -1;
+    if (!atlas_cpu_.empty()) {
+        std::fill(atlas_cpu_.begin(), atlas_cpu_.end(), (uint8_t)0);
+        reinterpret_cast<uint32_t*>(atlas_cpu_.data())[0] = 0xFFFFFFFFu;
+    }
+    cursor_x_ = 1;
+    cursor_y_ = 1;
+    row_h_ = 0;
+    atlas_dirty_ = true;
+    ++atlas_generation_;
+    log::info("glyph-atlas: voll (" + std::to_string(atlas_w_) + "x" +
+              std::to_string(atlas_h_) + ") — Eviction/Reset (gen=" +
+              std::to_string(atlas_generation_) + ")");
+}
+
 bool Text::alloc_atlas_rect(int w, int h, int& out_x, int& out_y) {
     if (cursor_x_ + w + 1 > atlas_w_) {
         cursor_x_ = 1;
@@ -460,9 +483,10 @@ bool Text::alloc_atlas_rect(int w, int h, int& out_x, int& out_y) {
             const int nw = atlas_w_ * 2;
             if (!create_atlas(nw, nw)) return false;
             rebuild_atlas();
+            ++atlas_generation_;
         } else {
-            log::warn("glyph-atlas: CAP " + std::to_string(atlas_w_) + " erreicht");
-            return false;
+            reset_atlas();
+            if (w + 2 > atlas_w_ || h + 2 > atlas_h_) return false;
         }
         if (cursor_x_ + w + 1 > atlas_w_) {
             cursor_x_ = 1;
@@ -1015,6 +1039,7 @@ void Text::shutdown() {
     atlas_dirty_ = false;
     atlas_w_ = 0;
     atlas_h_ = 0;
+    atlas_generation_ = 1;
     log::info("text: freigegeben (atlas/faces/factory)");
 }
 

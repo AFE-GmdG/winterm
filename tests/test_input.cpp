@@ -87,6 +87,11 @@ int main() {
     check(winterm::parse_cli({"-s", "gitbash"}).shell_id == "gitbash", "cli -s gitbash");
     check(winterm::parse_cli({}).shell_id.empty(), "cli empty");
 
+    // 8. Backspace-Mapping (bug_005): Backspace=0x7F, Ctrl+Back=0x08, Alt+Back=ESC+0x7F
+    check(key_to_vt(VK_BACK, false, false, false, false, false) == std::u16string(1, u'\x7f'), "Backspace -> DEL");
+    check(key_to_vt(VK_BACK, false, true, false, false, false) == std::u16string(1, u'\x08'), "Ctrl+Backspace -> BS");
+    check(key_to_vt(VK_BACK, false, false, true, false, false) == u"\x1b\x7f", "Alt+Backspace -> ESC DEL");
+
     if (g_failed == 0) {
         std::printf("test_input: PASS\n");
         return 0;

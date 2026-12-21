@@ -188,8 +188,14 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     // sowie Motion-Dedup bei SGR-1006-Maus-Reporting.
     bool mouse_down = false;
     int down_px_x = 0, down_px_y = 0;
-    int down_col = 0, down_row = 0;
+    int down_col = 0, down_abs_row = 0;
     int last_app_col = -1, last_app_row = -1;
+
+    const auto view_to_abs_row = [](const winterm::vt::Grid& g, int view_row, int off) {
+        if (g.alt_active()) return view_row;
+        const int clamped_off = std::clamp(off, 0, g.view_top());
+        return g.view_top() - clamped_off + view_row;
+    };
 
     const auto snap_to_bottom = [&]() {
         bool changed = false;
@@ -260,8 +266,9 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             std::swap(r0, r1);
             std::swap(c0, c1);
         }
-        r0 = std::clamp(r0, 0, g.rows() - 1);
-        r1 = std::clamp(r1, 0, g.rows() - 1);
+        const int max_abs_row = std::max(0, (g.alt_active() ? g.rows() : (g.view_top() + g.rows())) - 1);
+        r0 = std::clamp(r0, 0, max_abs_row);
+        r1 = std::clamp(r1, 0, max_abs_row);
 
         std::string out;
         for (int r = r0; r <= r1; ++r) {
@@ -269,7 +276,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             const int end_c = (r == r1) ? std::clamp(c1, 0, g.cols() - 1) : (g.cols() - 1);
             std::string line;
             for (int c = start_c; c <= end_c; ++c) {
-                const auto* cell_p = g.at_view(r, c, scroll_offset);
+                const auto* cell_p = g.at_abs(r, c);
                 if (!cell_p || cell_p->wide_cont) continue;
                 if (cell_p->cp == 0) {
                     line += ' ';
@@ -425,8 +432,8 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             down_px_x = mx;
             down_px_y = my;
             down_col = col;
-            down_row = row;
             std::lock_guard<std::mutex> lock(vt_mutex);
+            down_abs_row = view_to_abs_row(vt.grid(), row, scroll_offset);
             if (sel.active) {
                 sel.active = false;
                 notify_render(true);
@@ -436,6 +443,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         mouse_down = false;
         std::lock_guard<std::mutex> lock(vt_mutex);
         const auto& g = vt.grid();
+        const int abs_r = view_to_abs_row(g, row, scroll_offset);
         if (clicks == 2) {
             // Wort markieren (Leerzeichen / NUL als Trenner).
             const auto is_word = [&](int c) {
@@ -447,10 +455,10 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 while (c0 > 0 && is_word(c0 - 1)) --c0;
                 while (c1 + 1 < g.cols() && is_word(c1 + 1)) ++c1;
             }
-            sel = {true, c0, row, c1, row};
+            sel = {true, c0, abs_r, c1, abs_r};
         } else {
             // Dreifachklick: gesamte Zeile.
-            sel = {true, 0, row, g.cols() - 1, row};
+            sel = {true, 0, abs_r, g.cols() - 1, abs_r};
         }
         notify_render(true);
     };
@@ -479,14 +487,15 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const int dx = mx - down_px_x;
         const int dy = my - down_px_y;
         std::lock_guard<std::mutex> lock(vt_mutex);
+        const int abs_r = view_to_abs_row(vt.grid(), row, scroll_offset);
         if (!sel.active) {
-            if (col == down_col && row == down_row && (dx * dx + dy * dy) < 16) return;
+            if (col == down_col && abs_r == down_abs_row && (dx * dx + dy * dy) < 16) return;
             sel.active = true;
             sel.start_col = down_col;
-            sel.start_row = down_row;
+            sel.start_row = down_abs_row;
         }
         sel.end_col = col;
-        sel.end_row = row;
+        sel.end_row = abs_r;
         notify_render(true);
     };
     ev.on_lbutton_up = [&](int mx, int my, bool shift, bool ctrl, bool alt) {
@@ -551,6 +560,15 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const int max_off = vt.grid().scrollback_used();
         if (delta > 0) scroll_offset = std::min(max_off, scroll_offset + lines);
         else scroll_offset = std::max(0, scroll_offset - lines);
+        if (mouse_down) {
+            if (!sel.active) {
+                sel.active = true;
+                sel.start_col = down_col;
+                sel.start_row = down_abs_row;
+            }
+            sel.end_col = col;
+            sel.end_row = view_to_abs_row(vt.grid(), row, scroll_offset);
+        }
         notify_render(true);
     };
     ev.on_ime_cursor = [&](int& out_x, int& out_y, int& out_h) {

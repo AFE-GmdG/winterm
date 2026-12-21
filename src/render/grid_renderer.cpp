@@ -279,6 +279,9 @@ void GridRenderer::build_row(int row, int vis_cols, int vis_rows, int cw, int ch
     };
 
     int skip_glyph_cols = 0;
+    const int abs_row = grid.alt_active()
+        ? row
+        : (grid.view_top() - std::clamp(scroll_offset, 0, grid.view_top()) + row);
     const float y = margin_y + (float)(row * ch);
     for (int col = 0; col < vis_cols; ++col) {
         const vt::Cell* c = grid.at_view(row, col, scroll_offset);
@@ -288,7 +291,7 @@ void GridRenderer::build_row(int row, int vis_cols, int vis_rows, int cw, int ch
         const uint32_t base_bg = (c->attr.bg == 0) ? kTermBg : Text::color(c->attr.bg);
         const bool inv = c->attr.inverse;
         const bool is_cursor = has_cursor && row == grid.cy() && col == grid.cx();
-        const bool selected = sel && sel->contains(col, row);
+        const bool selected = sel && sel->contains(col, abs_row);
 
         const bool block = (c->attr.bg != 0) || inv || is_cursor || selected;
         const uint32_t block_c = (selected && !is_cursor)
@@ -323,7 +326,7 @@ void GridRenderer::build_row(int row, int vis_cols, int vis_rows, int cw, int ch
                     for (int k = 1; k < len; ++k) {
                         const vt::Cell* nc = grid.at_view(row, col + k, scroll_offset);
                         const bool n_cur = has_cursor && row == grid.cy() && (col + k) == grid.cx();
-                        const bool n_sel = sel && sel->contains(col + k, row);
+                        const bool n_sel = sel && sel->contains(col + k, abs_row);
                         if (!nc || nc->wide || nc->wide_cont || nc->extra_len > 0 ||
                             n_cur || n_sel || !(nc->attr == c->attr) || !is_op_char(nc->cp)) {
                             match = false;
@@ -388,12 +391,14 @@ bool GridRenderer::build_frame(const D3d& d3d, vt::Grid& grid, bool cursor_visib
     const Selection cur_sel = sel ? *sel : Selection{};
     const int aw_before = text_->atlas_w();
     const int ah_before = text_->atlas_h();
+    const uint64_t gen_before = text_->atlas_generation();
 
     bool full_rebuild =
         (vis_cols != cache_cols_ || vis_rows != cache_rows_ ||
          cw != cache_cw_ || ch != cache_ch_ ||
          d3d.width_px() != cache_vp_w_ || d3d.height_px() != cache_vp_h_ ||
          aw_before != cache_atlas_w_ || ah_before != cache_atlas_h_ ||
+         gen_before != cache_atlas_gen_ ||
          scroll_offset != cache_scroll_offset_ ||
          text_->ligatures() != cache_ligatures_ ||
          grid.all_dirty());
@@ -413,10 +418,16 @@ bool GridRenderer::build_frame(const D3d& d3d, vt::Grid& grid, bool cursor_visib
                 extra_dirty[(size_t)grid.cy()] = 1;
         }
         if (!(cur_sel == cache_sel_)) {
+            const int base_abs = grid.alt_active()
+                ? 0
+                : (grid.view_top() - std::clamp(scroll_offset, 0, grid.view_top()));
             const auto mark_sel = [&](const Selection& s) {
                 if (!s.active) return;
-                const int r0 = std::clamp(std::min(s.start_row, s.end_row), 0, vis_rows - 1);
-                const int r1 = std::clamp(std::max(s.start_row, s.end_row), 0, vis_rows - 1);
+                const int vr0 = std::min(s.start_row, s.end_row) - base_abs;
+                const int vr1 = std::max(s.start_row, s.end_row) - base_abs;
+                if (vr1 < 0 || vr0 >= vis_rows) return;
+                const int r0 = std::clamp(vr0, 0, vis_rows - 1);
+                const int r1 = std::clamp(vr1, 0, vis_rows - 1);
                 for (int r = r0; r <= r1; ++r) extra_dirty[(size_t)r] = 1;
             };
             mark_sel(cache_sel_);
@@ -431,9 +442,10 @@ bool GridRenderer::build_frame(const D3d& d3d, vt::Grid& grid, bool cursor_visib
         }
     }
 
-    // Falls der Atlas während dieses Frames gewachsen ist, haben alle
-    // vorher gecachten Zeilen veraltete UVs → einmal komplett neu bauen.
-    if (text_->atlas_w() != aw_before || text_->atlas_h() != ah_before) {
+    // Falls der Atlas während dieses Frames gewachsen ist oder zurückgesetzt wurde,
+    // haben alle vorher gecachten Zeilen veraltete UVs → einmal komplett neu bauen.
+    if (text_->atlas_generation() != gen_before ||
+        text_->atlas_w() != aw_before || text_->atlas_h() != ah_before) {
         for (int row = 0; row < vis_rows; ++row) {
             build_row(row, vis_cols, vis_rows, cw, ch, margin_x, margin_y,
                       grid, has_cursor, sel, scroll_offset);
@@ -492,6 +504,7 @@ bool GridRenderer::build_frame(const D3d& d3d, vt::Grid& grid, bool cursor_visib
     cache_vp_h_ = d3d.height_px();
     cache_atlas_w_ = text_->atlas_w();
     cache_atlas_h_ = text_->atlas_h();
+    cache_atlas_gen_ = text_->atlas_generation();
     cache_scroll_offset_ = scroll_offset;
     cache_ligatures_ = text_->ligatures();
     cache_has_cursor_ = has_cursor;

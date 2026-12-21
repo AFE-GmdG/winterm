@@ -13,6 +13,17 @@ Format:
 
 ---
 
+## v1.0.2 — 2026-12-21 — Bugfix-Release (bug_002 – bug_007)
+
+- **Glyphen-Atlas-Eviction (`bug_002`):** Kontrollierter Reset + `atlas_generation` bei vollem `2048×2048`-Atlas (`src/render/text.cpp`, `grid_renderer.cpp`), sodass nach tausenden seltenen Unicode-Glyphen keine Zeichen/Emojis mehr fehlen.
+- **`CSI b` (`REP`, `bug_003`):** Wiederholung des letzten druckbaren Zeichens (`last_graphic_cp_`) verhindert durchscheinende Hintergründe in `notcurses`-Boxen.
+- **`DECRQM` & `OSC 10/11` (`bug_004`):** Antworten auf `CSI ? <mode> $ p` sowie `OSC 10;?` / `OSC 11;?` im VT-Parser ergänzt.
+- **Backspace-Mapping (`bug_005`):** Normales `Backspace` sendet `0x7F` (`DEL`), `Ctrl+Backspace` sendet `0x08` (`BS`), `Alt+Backspace` sendet `\x1B\x7F` (`Ctrl+H` bleibt `0x08`).
+- **`LF`-Spalten-Fix (`bug_006`):** Einzelnes `\n` (`cud1=^J`) behält die aktuelle Spalte `cx` bei — behebt verschobene Dialoge im Midnight Commander (`Copy`) und in `notcurses-demo`.
+- **Mausrad-Markierung (`bug_007`):** `Selection` nutzt absolute Buffer-Zeilen (`Grid::at_abs`); Markieren bei gedrückter linker Maustaste + gleichzeitigem Mausrad-Scrollen erweitert die Selektion nahtlos über den Scrollback.
+
+---
+
 ## v1.0.1 — 2026-12-21 — Truecolor-Fix, Resize-HUD & GitHub Actions Release
 
 - **Truecolor RGB-Fix:** 24-Bit-Truecolor (`38;2;r;g;b` / `48;2;r;g;b`) in `src/vt/vt.cpp` korrigiert (`0x1000000 | (r << 16) | (g << 8) | b` statt BGR) inkl. Unit-Test in `tests/test_vt.cpp`.

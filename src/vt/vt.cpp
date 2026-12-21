@@ -109,6 +109,9 @@ Cell* Grid::at_abs(int row, int col) {
     if (!rp || col < 0 || col >= cols_) return nullptr;
     return rp + col;
 }
+const Cell* Grid::at_abs(int row, int col) const {
+    return const_cast<Grid*>(this)->at_abs(row, col);
+}
 
 void Grid::put(uint32_t cp, bool wide) {
     if (cx_ >= cols_) return; // Wrapover wird vom Caller (Vt) gehandhabt
@@ -361,6 +364,7 @@ Vt::Vt(int cols, int rows, const Options& opts,
 void Vt::resize(int cols, int rows) {
     const int sb = grid_.scrollback();
     pending_wrap_ = false;
+    last_graphic_cp_ = 0;
     reset_cluster();
     grid_.resize(cols, rows, sb);
     if (on_resize_) on_resize_(cols, rows);
@@ -447,6 +451,7 @@ void Vt::put_codepoint(uint32_t cp) {
     const int base_x = grid_.cx();
     const int base_y = grid_.cy();
     grid_.put(cp, wide);
+    last_graphic_cp_ = cp;
     if (Cell* base = grid_.at(base_y, base_x)) {
         base->wide_cont = false;
         base->extra_len = 0;
@@ -539,6 +544,45 @@ void Vt::csi_dispatch() {
             for (int i = 0; i < n && grid_.cx() + i < grid_.cols(); ++i)
                 if (Cell* c = grid_.at(grid_.cy(), grid_.cx() + i)) *c = blank;
             grid_.mark_row_dirty(grid_.cy());
+            break;
+        }
+        case 'b': { // REP: letztes druckbares Zeichen wiederholen (bug_003)
+            if (last_graphic_cp_ != 0) {
+                const uint32_t cp = last_graphic_cp_;
+                const int n = clamp(arg(0, 1), 1, grid_.cols() * grid_.rows());
+                for (int i = 0; i < n; ++i) put_codepoint(cp);
+            }
+            break;
+        }
+        case 'p': { // DECRQM: CSI ? <mode> $ p (bug_004)
+            if (priv == "?" && fin == "$" && on_respond_) {
+                const int m = arg(0, 0);
+                int status = 0; // 0 = not recognized, 1 = set, 2 = reset
+                switch (m) {
+                    case 1:    status = app_cursor_ ? 1 : 2; break;
+                    case 6:    status = origin_mode_ ? 1 : 2; break;
+                    case 7:    status = wraparound_ ? 1 : 2; break;
+                    case 25:   status = cursor_visible_ ? 1 : 2; break;
+                    case 47:
+                    case 1047:
+                    case 1049: status = grid_.alt_active() ? 1 : 2; break;
+                    case 1000: status = (mouse_mode_ == 1000) ? 1 : 2; break;
+                    case 1002: status = (mouse_mode_ == 1002) ? 1 : 2; break;
+                    case 1003: status = (mouse_mode_ == 1003) ? 1 : 2; break;
+                    case 1004: status = focus_reporting_ ? 1 : 2; break;
+                    case 1006: status = mouse_sgr_ ? 1 : 2; break;
+                    case 2004: status = bracketed_paste_ ? 1 : 2; break;
+                    case 2026: status = sync_output_ ? 1 : 2; break;
+                    default:   status = 0; break;
+                }
+                const std::string r = "\x1B[?" + std::to_string(m) + ";" +
+                                      std::to_string(status) + "$y";
+                if (respond_logged_ < 10) {
+                    ++respond_logged_;
+                    if (on_sequence_) on_sequence_("-> " + r);
+                }
+                on_respond_(r);
+            }
             break;
         }
         case 'n': { // DSR: 6 = Cursor-Position (CPR), sonst Operating Status
@@ -667,7 +711,7 @@ void Vt::escape_dispatch(uint8_t b) {
         case 'E': pending_wrap_ = false; grid_.set_cursor(0, grid_.cy() + 1); grid_.clamp_cursor(); break; // NEL
         case '7': grid_.save_cursor(); break;           // DECSC
         case '8': pending_wrap_ = false; grid_.restore_cursor(); break;        // DECRC
-        case 'c': pending_wrap_ = false; grid_.clear(); break;                 // RIS
+        case 'c': pending_wrap_ = false; last_graphic_cp_ = 0; grid_.clear(); break;                 // RIS
         case '(': case ')': case '*': case '+':         // Charset-Indikatoren: ignorieren
             inter_.clear();
             // nächstes Byte ist Charset-Designator → Zustand bleibt Escape,
@@ -688,6 +732,10 @@ void Vt::osc_dispatch() {
         const std::string_view payload(osc_data_.data() + sep + 1, osc_data_.size() - sep - 1);
         if ((code == "0" || code == "2") && on_title_) {
             on_title_(payload);
+        } else if (code == "10" && payload == "?" && on_respond_) {
+            on_respond_("\x1B]10;rgb:c0c0/c0c0/c0c0\x1B\\");
+        } else if (code == "11" && payload == "?" && on_respond_) {
+            on_respond_("\x1B]11;rgb:1e1e/1e1e/1e1e\x1B\\");
         }
     }
     osc_data_.clear();
@@ -704,7 +752,7 @@ void Vt::feed(std::string_view bytes) {
         switch (state_) {
             case State::Ground:
                 if (b == 0x1B) { state_ = State::Escape; params_.clear(); inter_.clear(); }
-                else if (b == '\n') { pending_wrap_ = false; reset_cluster(); grid_.newline(); grid_.set_cursor(0, grid_.cy()); } // LF ≈ CR+LF (Shell-Konvention)
+                else if (b == '\n' || b == '\x0B' || b == '\x0C') { pending_wrap_ = false; reset_cluster(); grid_.newline(); } // LF/VT/FF: 1 Zeile runter, Spalte behalten (xterm cud1=^J)
                 else if (b == '\r') { pending_wrap_ = false; reset_cluster(); grid_.set_cursor(0, grid_.cy()); }
                 else if (b == '\b') { pending_wrap_ = false; reset_cluster(); grid_.move_rel(-1, 0); }
                 else if (b == '\t') {

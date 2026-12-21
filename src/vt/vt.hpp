@@ -45,6 +45,7 @@ public:
     int line(int v) const { return view_top_ + v; }
     Cell* at(int row, int col);
     const Cell* at(int row, int col) const;
+    const Cell* at_abs(int row, int col) const;
     // View-Zugriff mit Scrollback-Offset (0 = aktueller unterer Rand).
     const Cell* at_view(int row, int col, int scroll_offset) const;
     Cell* row_ptr(int row);
@@ -201,6 +202,7 @@ private:
     int last_cx_ = -1, last_cy_ = -1;  // letzte geschriebene Basiszelle für Cluster
     bool last_was_zwj_ = false;
     int ri_count_ = 0;
+    uint32_t last_graphic_cp_ = 0;     // letztes druckbares Zeichen für CSI b (REP)
     std::string pending_utf8_;         // unvollständige UTF-8-Folge über feed()-Aufrufen
     int pending_utf8_len_ = 0;         // erwartete Länge der laufenden Folge
 };

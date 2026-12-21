@@ -154,6 +154,11 @@ LRESULT Window::on_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // Shift+Tab wird als ESC[Z in WM_KEYDOWN behandelt; Ctrl+Shift+C/V als Copy/Paste.
         if (wp == 0x09 && m.shift && !m.ctrl && !m.alt) return 0;
         if ((wp == 0x03 || wp == 0x16) && m.ctrl && m.shift && !m.alt) return 0;
+        // VK_BACK wird in key_to_vt gemappt (0x7F vs Ctrl+Back=0x08); Ctrl+H bleibt 0x08.
+        if ((wp == 0x08 || wp == 0x7F) &&
+            (((lp >> 16) & 0xFF) == MapVirtualKeyW(VK_BACK, MAPVK_VK_TO_VSC))) {
+            return 0;
+        }
         if (ev_.on_text && wp != 0) ev_.on_text((wchar_t)wp);
         return 0;
     }

@@ -23,7 +23,7 @@ int main() {
     // --- Cursor-Bewegung ---
     {
         Vt vt(10, 4, {});
-        vt.feed("H\n"); // Cursor 1,1 → dann Zeilenvorschub
+        vt.feed("H\r\n"); // Cursor 1,1 → dann Zeilenvorschub + CR
         check(vt.grid().cx() == 0 && vt.grid().cy() == 1, "newline moved cursor");
         vt.feed("\x1b[3;5H");
         check(vt.grid().cx() == 4 && vt.grid().cy() == 2, "CUP absolute");
@@ -85,10 +85,10 @@ int main() {
     {
         Vt vt(4, 4, {});
         vt.feed("\x1b[2;3r");  // Region Zeilen 2..3
-        vt.feed("1\n2\n3\n");  // füllt
+        vt.feed("1\r\n2\r\n3\r\n");  // füllt
         vt.feed("\x1b[1;1HX"); // Cursor oben
         vt.feed("\x1b[3;1HY");
-        vt.feed("\n");         // in Region → scrollt Region
+        vt.feed("\r\n");         // in Region → scrollt Region
         // Zeile 0 liegt OVER der Region und behält ihr 'X'.
         check(std::string(vt.grid().line_text(0)).substr(0, 1) == "X",
               "region keeps line 0");
@@ -148,7 +148,7 @@ int main() {
         Vt vt(4, 2, opts);
         for (const char* l : {"aaa", "bbb", "ccc", "ddd"}) {
             vt.feed(l);
-            vt.feed("\n");
+            vt.feed("\r\n");
         }
         check(vt.grid().scrollback_used() == 3, "scrollback capped at 3");
         check(std::string(vt.grid().line_text_abs(0)).substr(0, 3) == "aaa",
@@ -172,7 +172,7 @@ int main() {
     {
         winterm::vt::Options opts{.scrollback_lines = 10};
         Vt vt(10, 2, opts);
-        vt.feed("line1\nline2\nline3\nline4");
+        vt.feed("line1\r\nline2\r\nline3\r\nline4");
         const int saved_vt = vt.grid().scrollback_used();
         const int saved_cx = vt.grid().cx();
         const int saved_cy = vt.grid().cy();
@@ -264,7 +264,7 @@ int main() {
     {
         winterm::vt::Vt vt(20, 5, winterm::vt::Options{100});
         for (int i = 0; i < 1500; ++i) {
-            vt.feed("L" + std::to_string(i) + "\n");
+            vt.feed("L" + std::to_string(i) + "\r\n");
         }
         check(vt.grid().scrollback_used() == 100, "ring-buffer scrollback capped at 100");
         // Letzte 5 sichtbare Zeilen: L1496, L1497, L1498, L1499, (leer nach \n)
@@ -289,6 +289,35 @@ int main() {
         check(vt.sync_output(), "DECSET 2026 enables sync_output");
         vt.feed("\x1B[?2026l");
         check(!vt.sync_output(), "DECRST 2026 disables sync_output");
+    }
+
+    // 9. CSI b (REP), DECRQM (?2026$p) & OSC 10/11 Queries (bug_003 / bug_004)
+    {
+        winterm::vt::Vt vt(20, 5, winterm::vt::Options{10});
+        std::string resp;
+        vt.set_responder([&](std::string_view r) { resp.assign(r.data(), r.size()); });
+
+        vt.feed("A\x1B[4b");
+        check(std::string(vt.grid().line_text(0)).rfind("AAAAA", 0) == 0, "CSI 4 b repeats A");
+
+        vt.feed("\x1B[?2026$p");
+        check(resp == "\x1B[?2026;2$y", "DECRQM 2026 reset");
+        vt.feed("\x1B[?2026h\x1B[?2026$p");
+        check(resp == "\x1B[?2026;1$y", "DECRQM 2026 set");
+
+        vt.feed("\x1B]10;?\x07");
+        check(resp == "\x1B]10;rgb:c0c0/c0c0/c0c0\x1B\\", "OSC 10 query response");
+        vt.feed("\x1B]11;?\x1B\\");
+        check(resp == "\x1B]11;rgb:1e1e/1e1e/1e1e\x1B\\", "OSC 11 query response");
+    }
+
+    // 10. Bare LF (\n) behält Spalte (bug_006: xterm cud1=^J)
+    {
+        winterm::vt::Vt vt(10, 4, winterm::vt::Options{10});
+        vt.feed("AB\nC");
+        check(vt.grid().cy() == 1 && vt.grid().cx() == 3, "bare LF keeps column");
+        const auto* c = vt.grid().at(1, 2);
+        check(c && c->cp == 'C', "char after bare LF written at col 2");
     }
 
     std::printf(failures == 0 ? "test_vt: PASS\n"
