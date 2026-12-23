@@ -320,6 +320,72 @@ int main() {
         check(c && c->cp == 'C', "char after bare LF written at col 2");
     }
 
+    // 11. CSI Private/Intermediate-Gating & SGR-Subparameter (bug_008)
+    {
+        winterm::vt::Vt vt(20, 5, winterm::vt::Options{10});
+        std::string resp;
+        vt.set_responder([&](std::string_view r) { resp.assign(r.data(), r.size()); });
+
+        // Exakte Vim-Repro aus winterm-26588.log: XTMODKEYS, CSI 0 % m, CSI ? 4 m
+        vt.feed("\x1B[>4;2m\x1B[0%m\x1B[?4m\x1B[94m~   ");
+        const auto* c_tilde = vt.grid().at(0, 0);
+        const auto* c_space = vt.grid().at(0, 1);
+        check(c_tilde && !c_tilde->attr.underline && !c_tilde->attr.dim && c_tilde->attr.fg == 12,
+              "vim CSI>4;2m / CSI0%m / CSI?4m do not set underline or dim");
+        check(c_space && !c_space->attr.underline && c_space->attr.fg == 12,
+              "vim space after CSI?4m has no underline");
+
+        // Kitty Keyboard Protocol (CSI ? u / CSI > 1 u / CSI < u) darf ESC 7 nicht restoren
+        vt.feed("\x1B[m\x1B[1;1H\x1B[31m\x1B" "7"); // save cursor at (0,0) with fg=1
+        vt.feed("\x1B[2;5H\x1B[32m");            // move to (4,1) with fg=2
+        vt.feed("\x1B[?u\x1B[>1u\x1B[<u");
+        check(vt.grid().cx() == 4 && vt.grid().cy() == 1 && vt.grid().attr().fg == 2,
+              "kitty keyboard CSI ?/>/< u does not restore cursor");
+
+        // XTSMGRAPHICS (CSI ? 2 ; 1 ; 0 S) darf nicht scrollen
+        vt.feed("\x1B[1;1HTOP\x1B[?2;1;0S");
+        check(std::string(vt.grid().line_text(0)).rfind("TOP", 0) == 0,
+              "XTSMGRAPHICS CSI?2;1;0S does not scroll");
+
+        // Private/Intermediate DECSTBM (CSI ? 1 r / CSI 1;2 $ r) darf Region nicht ändern
+        vt.feed("\x1B[?1r\x1B[1;2$r");
+        check(vt.grid().region_top() == 0 && vt.grid().region_bottom() == 4,
+              "private/intermediate r does not change scroll region");
+
+        // DA1 vs DA2
+        vt.feed("\x1B[c");
+        check(resp == "\x1B[?62;1;6c", "DA1 responds with primary DA");
+        vt.feed("\x1B[>c");
+        check(resp == "\x1B[>1;2c", "DA2 CSI>c responds with secondary DA");
+
+        // SGR-Subparameter: 4:3 (curly underline) / 4:0 (underline off, kein SGR-0-Reset!)
+        vt.feed("\x1B[2;5H\x1B[m\x1B[1;33m\x1B[4:3mA\x1B[4:0mB");
+        const auto* ca = vt.grid().at(1, 4);
+        const auto* cb = vt.grid().at(1, 5);
+        check(ca && ca->cp == 'A' && ca->attr.underline && !ca->attr.italic && ca->attr.bold && ca->attr.fg == 3,
+              "SGR 4:3 enables underline without italic");
+        check(cb && cb->cp == 'B' && !cb->attr.underline && cb->attr.bold && cb->attr.fg == 3,
+              "SGR 4:0 disables underline without resetting bold/fg");
+
+        // SGR 38:2::r:g:b (ITU T.416)
+        vt.feed("\x1B[38:2::10:20:30mC");
+        const auto* cc = vt.grid().at(1, 6);
+        check(cc && cc->cp == 'C' && cc->attr.fg == (0x1000000u | (10u << 16) | (20u << 8) | 30u),
+              "SGR 38:2::r:g:b sets truecolor fg");
+
+        // SGR 58 (Underline-Farbe) darf fg nicht überschreiben
+        vt.feed("\x1B[31m\x1B[58;5;196mD");
+        const auto* cd = vt.grid().at(1, 7);
+        check(cd && cd->cp == 'D' && cd->attr.fg == 1,
+              "SGR 58;5;196 does not overwrite fg");
+
+        // Unvollständiges SGR 38 darf nicht in nächste CSI-Sequenz leaken
+        vt.feed("\x1B[38m\x1B[32mE");
+        const auto* ce = vt.grid().at(1, 8);
+        check(ce && ce->cp == 'E' && ce->attr.fg == 2,
+              "incomplete SGR 38 does not leak into next CSI m");
+    }
+
     std::printf(failures == 0 ? "test_vt: PASS\n"
                               : "test_vt: %d FAILURE(n)\n", failures);
     return failures == 0 ? 0 : 1;

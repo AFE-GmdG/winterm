@@ -479,39 +479,75 @@ void Vt::put_codepoint(uint32_t cp) {
 }
 
 void Vt::csi_dispatch() {
-    // Parameter parsen (Ziffern, ';', ':'; leading '?' = DEC-privat).
+    // Final-Zeichen = letztes Byte von inter_; davor stehen Intermediates.
+    // (Das Final-Byte selbst wurde vom State-Reader an inter_ gehängt.)
+    std::string fin = inter_;
+    char final_b = 0;
+    if (!fin.empty()) { final_b = fin.back(); fin.pop_back(); }
+    if (final_b == 0) { params_.clear(); inter_.clear(); csi_invalid_ = false; return; }
+    std::string seq = "CSI" + params_ + fin + final_b;
+    if (on_sequence_) on_sequence_(seq);
+
+    if (csi_invalid_) {
+        params_.clear();
+        inter_.clear();
+        csi_invalid_ = false;
+        return;
+    }
+
+    // Führende Private-Prefix-Bytes (0x3C..0x3F: '<', '=', '>', '?') abtrennen.
+    size_t priv_len = 0;
+    while (priv_len < params_.size() &&
+           (uint8_t)params_[priv_len] >= 0x3C && (uint8_t)params_[priv_len] <= 0x3F) {
+        ++priv_len;
+    }
+    const std::string_view priv(params_.data(), priv_len);
+    const std::string_view raw_params(params_.data() + priv_len, params_.size() - priv_len);
+
+    // Private-Bytes mitten in den Parametern sind laut ECMA-48 ungültig.
+    for (char c : raw_params) {
+        if ((uint8_t)c >= 0x3C && (uint8_t)c <= 0x3F) {
+            params_.clear();
+            inter_.clear();
+            csi_invalid_ = false;
+            return;
+        }
+    }
+
+    // Standard-Parameter parsen (';' als Trenner; bei ':' nur Hauptwert vor ':').
     std::vector<int> args;
     {
-        int cur = 0; bool has = false;
-        for (char c : params_) {
-            if (c >= '0' && c <= '9') { cur = cur * 10 + (c - '0'); has = true; }
-            else if (c == ';' || c == ':') { args.push_back(has ? cur : 0); cur = 0; has = false; }
-            // '?' wird übersprungen
+        int cur = 0;
+        bool has = false;
+        bool in_sub = false;
+        for (char c : raw_params) {
+            if (c == ';') {
+                args.push_back(has ? cur : 0);
+                cur = 0;
+                has = false;
+                in_sub = false;
+            } else if (c == ':') {
+                in_sub = true;
+            } else if (!in_sub && c >= '0' && c <= '9') {
+                if (cur < 1000000) cur = cur * 10 + (c - '0');
+                has = true;
+            }
         }
         args.push_back(has ? cur : 0);
     }
     auto arg = [&](size_t i, int def) { return i < args.size() ? args[i] : def; };
-
-    // Final-Zeichen = letztes Byte von inter_; davor stehen Intermediates.
-    // (Der State-Byte selbst wurde vom State-Reader in inter_ gehängt.)
-    std::string priv;
-    if (!params_.empty() && params_[0] == '?') priv = "?";
-    std::string fin = inter_;
-    char final_b = 0;
-    if (!fin.empty()) { final_b = fin.back(); fin.pop_back(); }
-    if (final_b == 0) { params_.clear(); inter_.clear(); return; }
-    std::string seq = "CSI" + params_ + fin + final_b;
-    if (on_sequence_) on_sequence_(seq);
+    const bool std_csi = priv.empty() && fin.empty();
 
     switch (final_b) {
-        case 'A': pending_wrap_ = false; reset_cluster(); grid_.move_rel(0, -std::max(1, arg(0, 1))); break;
-        case 'B': pending_wrap_ = false; reset_cluster(); grid_.move_rel(0, std::max(1, arg(0, 1))); break;
-        case 'C': pending_wrap_ = false; reset_cluster(); grid_.move_rel(std::max(1, arg(0, 1)), 0); break;
-        case 'D': pending_wrap_ = false; reset_cluster(); grid_.move_rel(-std::max(1, arg(0, 1)), 0); break;
-        case 'E': pending_wrap_ = false; reset_cluster(); grid_.set_cursor(0, grid_.cy() + std::max(1, arg(0, 1))); grid_.clamp_cursor(); break;
-        case 'F': pending_wrap_ = false; reset_cluster(); grid_.set_cursor(0, grid_.cy() - std::max(1, arg(0, 1))); grid_.clamp_cursor(); break;
-        case 'G': pending_wrap_ = false; reset_cluster(); grid_.set_cursor(std::max(1, arg(0, 1)) - 1, grid_.cy()); grid_.clamp_cursor(); break;
+        case 'A': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.move_rel(0, -std::max(1, arg(0, 1))); break;
+        case 'B': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.move_rel(0, std::max(1, arg(0, 1))); break;
+        case 'C': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.move_rel(std::max(1, arg(0, 1)), 0); break;
+        case 'D': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.move_rel(-std::max(1, arg(0, 1)), 0); break;
+        case 'E': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.set_cursor(0, grid_.cy() + std::max(1, arg(0, 1))); grid_.clamp_cursor(); break;
+        case 'F': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.set_cursor(0, grid_.cy() - std::max(1, arg(0, 1))); grid_.clamp_cursor(); break;
+        case 'G': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.set_cursor(std::max(1, arg(0, 1)) - 1, grid_.cy()); grid_.clamp_cursor(); break;
         case 'H': case 'f': {
+            if (!std_csi) break;
             pending_wrap_ = false; reset_cluster();
             int row = arg(0, 1), col = arg(1, 1);
             if (origin_mode_) row += grid_.region_top();
@@ -519,11 +555,18 @@ void Vt::csi_dispatch() {
             grid_.clamp_cursor();
             break;
         }
-        case 'J': pending_wrap_ = false; reset_cluster(); grid_.erase_display(arg(0, 0)); break;
-        case 'K': pending_wrap_ = false; reset_cluster(); grid_.erase_line(arg(0, 0)); break;
-        case 'L': pending_wrap_ = false; reset_cluster(); grid_.scroll_down(std::max(1, arg(0, 1))); break;
-        case 'M': pending_wrap_ = false; reset_cluster(); grid_.scroll_up(std::max(1, arg(0, 1))); break;
+        case 'J':
+            if (!fin.empty() || (!priv.empty() && priv != "?")) break;
+            pending_wrap_ = false; reset_cluster(); grid_.erase_display(arg(0, 0));
+            break;
+        case 'K':
+            if (!fin.empty() || (!priv.empty() && priv != "?")) break;
+            pending_wrap_ = false; reset_cluster(); grid_.erase_line(arg(0, 0));
+            break;
+        case 'L': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.scroll_down(std::max(1, arg(0, 1))); break;
+        case 'M': if (!std_csi) break; pending_wrap_ = false; reset_cluster(); grid_.scroll_up(std::max(1, arg(0, 1))); break;
         case 'P': { // DCH: Zeichen löschen (Zeile)
+            if (!std_csi) break;
             const int n = std::max(1, arg(0, 1));
             for (int i = 0; i < n; ++i) {
                 for (int x = grid_.cx(); x < grid_.cols() - 1; ++x) {
@@ -536,9 +579,16 @@ void Vt::csi_dispatch() {
             grid_.mark_row_dirty(grid_.cy());
             break;
         }
-        case 'S': pending_wrap_ = false; grid_.scroll_up(std::max(1, arg(0, 1))); break;   // SCRU
-        case 'T': pending_wrap_ = false; grid_.scroll_down(std::max(1, arg(0, 1))); break; // SDN
+        case 'S':
+            if (!std_csi) break;
+            pending_wrap_ = false; grid_.scroll_up(std::max(1, arg(0, 1)));
+            break; // SCRU
+        case 'T':
+            if (!std_csi || args.size() > 1) break;
+            pending_wrap_ = false; grid_.scroll_down(std::max(1, arg(0, 1)));
+            break; // SDN
         case 'X': { // ECH: überschreiben
+            if (!std_csi) break;
             const int n = std::max(1, arg(0, 1));
             const Cell blank = grid_.blank_cell();
             for (int i = 0; i < n && grid_.cx() + i < grid_.cols(); ++i)
@@ -547,6 +597,7 @@ void Vt::csi_dispatch() {
             break;
         }
         case 'b': { // REP: letztes druckbares Zeichen wiederholen (bug_003)
+            if (!std_csi) break;
             if (last_graphic_cp_ != 0) {
                 const uint32_t cp = last_graphic_cp_;
                 const int n = clamp(arg(0, 1), 1, grid_.cols() * grid_.rows());
@@ -585,65 +636,143 @@ void Vt::csi_dispatch() {
             }
             break;
         }
-        case 'n': { // DSR: 6 = Cursor-Position (CPR), sonst Operating Status
-            if (on_respond_) {
-                std::string r;
+        case 'n': { // DSR: 6 = Cursor-Position (CPR), 5 = Operating Status
+            if (!fin.empty() || !on_respond_) break;
+            std::string r;
+            if (priv.empty()) {
                 if (arg(0, 0) == 6)
                     r = "\x1B[" + std::to_string(grid_.cy() + 1) + ";" +
                         std::to_string(grid_.cx() + 1) + "R";
-                else
+                else if (arg(0, 0) == 5)
                     r = "\x1B[0n";
+            } else if (priv == "?" && arg(0, 0) == 6) {
+                r = "\x1B[?" + std::to_string(grid_.cy() + 1) + ";" +
+                    std::to_string(grid_.cx() + 1) + "R";
+            }
+            if (!r.empty()) {
                 if (respond_logged_ < 10) {
                     ++respond_logged_;
-                    on_sequence_("-> " + r); // Trace zeigt die Antwort
+                    if (on_sequence_) on_sequence_("-> " + r); // Trace zeigt die Antwort
                 }
                 on_respond_(r);
             }
             break;
         }
-        case 'c': { // DA: Device Attributes (fin == ">" → Secondary/DA2)
-            if (on_respond_) {
-                const std::string r = (fin == ">") ? "\x1B[>1;2c" : "\x1B[?62;1;6c";
+        case 'c': { // DA: Device Attributes (priv == ">" → Secondary/DA2)
+            if (!fin.empty() || !on_respond_) break;
+            std::string r;
+            if (priv.empty() && arg(0, 0) == 0) r = "\x1B[?62;1;6c";
+            else if (priv == ">" && arg(0, 0) == 0) r = "\x1B[>1;2c";
+            if (!r.empty()) {
                 if (respond_logged_ < 10) {
                     ++respond_logged_;
-                    on_sequence_("-> " + r);
+                    if (on_sequence_) on_sequence_("-> " + r);
                 }
                 on_respond_(r);
             }
             break;
         }
-        case 'd': pending_wrap_ = false; grid_.set_cursor(grid_.cx(), std::max(1, arg(0, 1)) - 1); grid_.clamp_cursor(); break;
-        case 'r': pending_wrap_ = false; grid_.set_region(arg(0, 1) - 1, arg(1, grid_.rows()) - 1); break;
-        case 's': grid_.save_cursor(); break;
-        case 'u': pending_wrap_ = false; grid_.restore_cursor(); break;
+        case 'd': if (!std_csi) break; pending_wrap_ = false; grid_.set_cursor(grid_.cx(), std::max(1, arg(0, 1)) - 1); grid_.clamp_cursor(); break;
+        case 'r': if (!std_csi) break; pending_wrap_ = false; grid_.set_region(arg(0, 1) - 1, arg(1, grid_.rows()) - 1); break;
+        case 's': if (!std_csi || !raw_params.empty()) break; grid_.save_cursor(); break;
+        case 'u': if (!std_csi || !raw_params.empty()) break; pending_wrap_ = false; grid_.restore_cursor(); break;
         case 'm': {
-            // SGR inkl. 38/48/58-Farben (evtl. multi-Teil: 38;5;n / 38;2;r;g;b)
-            for (size_t i = 0; i < args.size(); ++i) {
-                const int a = args[i];
-                if (pending_sgr_ > 0) {
-                    pending_parts_.push_back(a);
-                    // Nach dem 38/48/58-Token: …;5;n braucht 2 Teile gesamt,
-                    // …;2;r;g;b braucht 4 (Token + 3 Komponenten).
-                    const int first = pending_parts_[0];
-                    const int need = (first == 5) ? 2 : (first == 2) ? 4 : 2;
-                    if ((int)pending_parts_.size() >= need) {
-                        const uint32_t color =
-                            (first == 5)
-                                ? color_index(clamp(pending_parts_[1], 0, 255))
-                                : (0x1000000u |
-                                   ((uint32_t)clamp(pending_parts_[1], 0, 255) << 16) |
-                                   ((uint32_t)clamp(pending_parts_[2], 0, 255) << 8) |
-                                   (uint32_t)clamp(pending_parts_[3], 0, 255));
-                        if (pending_sgr_ == 38 || pending_sgr_ == 58) grid_.set_fg(color);
-                        else grid_.set_bg(color);
-                        pending_sgr_ = -1;
-                        pending_parts_.clear();
+            if (!std_csi) break;
+            const auto parse_int = [](std::string_view sv) -> int {
+                int v = 0;
+                for (char c : sv) {
+                    if (c >= '0' && c <= '9' && v < 1000000) v = v * 10 + (c - '0');
+                }
+                return v;
+            };
+            std::vector<std::string_view> items;
+            if (raw_params.empty()) {
+                items.push_back({});
+            } else {
+                size_t pos = 0;
+                while (true) {
+                    const size_t next = raw_params.find(';', pos);
+                    if (next == std::string_view::npos) {
+                        items.push_back(raw_params.substr(pos));
+                        break;
+                    }
+                    items.push_back(raw_params.substr(pos, next - pos));
+                    pos = next + 1;
+                }
+            }
+            for (size_t i = 0; i < items.size(); ++i) {
+                const std::string_view item = items[i];
+                if (item.find(':') != std::string_view::npos) {
+                    std::vector<int> sub;
+                    size_t sp = 0;
+                    while (true) {
+                        const size_t sn = item.find(':', sp);
+                        if (sn == std::string_view::npos) {
+                            sub.push_back(parse_int(item.substr(sp)));
+                            break;
+                        }
+                        sub.push_back(parse_int(item.substr(sp, sn - sp)));
+                        sp = sn + 1;
+                    }
+                    const int base = sub.empty() ? 0 : sub[0];
+                    if (base == 4) {
+                        const int style = sub.size() >= 2 ? sub[1] : 1;
+                        if (style == 0) grid_.apply_sgr(24);
+                        else if (style >= 1 && style <= 5) grid_.apply_sgr(4);
+                    } else if (base == 38 || base == 48 || base == 58) {
+                        if (sub.size() >= 3 && sub[1] == 5) {
+                            const uint32_t color = color_index(clamp(sub[2], 0, 255));
+                            if (base == 38) grid_.set_fg(color);
+                            else if (base == 48) grid_.set_bg(color);
+                        } else if (sub.size() >= 2 && sub[1] == 2) {
+                            int r = 0, g = 0, b = 0;
+                            bool ok = false;
+                            if (sub.size() >= 6) {
+                                r = clamp(sub[3], 0, 255);
+                                g = clamp(sub[4], 0, 255);
+                                b = clamp(sub[5], 0, 255);
+                                ok = true;
+                            } else if (sub.size() >= 5) {
+                                r = clamp(sub[2], 0, 255);
+                                g = clamp(sub[3], 0, 255);
+                                b = clamp(sub[4], 0, 255);
+                                ok = true;
+                            }
+                            if (ok) {
+                                const uint32_t color = 0x1000000u |
+                                    ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                                if (base == 38) grid_.set_fg(color);
+                                else if (base == 48) grid_.set_bg(color);
+                            }
+                        }
+                    } else {
+                        grid_.apply_sgr(base);
                     }
                     continue;
                 }
+
+                const int a = parse_int(item);
                 if (a == 38 || a == 48 || a == 58) {
-                    pending_sgr_ = a;
-                    pending_parts_.clear();
+                    if (i + 1 >= items.size()) break;
+                    const int mode = parse_int(items[i + 1]);
+                    if (mode == 5) {
+                        if (i + 2 >= items.size()) break;
+                        const uint32_t color = color_index(clamp(parse_int(items[i + 2]), 0, 255));
+                        if (a == 38) grid_.set_fg(color);
+                        else if (a == 48) grid_.set_bg(color);
+                        i += 2;
+                    } else if (mode == 2) {
+                        if (i + 4 >= items.size()) break;
+                        const uint32_t color = 0x1000000u |
+                            ((uint32_t)clamp(parse_int(items[i + 2]), 0, 255) << 16) |
+                            ((uint32_t)clamp(parse_int(items[i + 3]), 0, 255) << 8) |
+                            (uint32_t)clamp(parse_int(items[i + 4]), 0, 255);
+                        if (a == 38) grid_.set_fg(color);
+                        else if (a == 48) grid_.set_bg(color);
+                        i += 4;
+                    } else {
+                        break;
+                    }
                     continue;
                 }
                 grid_.apply_sgr(a);
@@ -651,6 +780,7 @@ void Vt::csi_dispatch() {
             break;
         }
         case 'h': {
+            if (!fin.empty() || (!priv.empty() && priv != "?")) break;
             for (int a : args) {
                 if (priv == "?" && a == 1) app_cursor_ = true;
                 else if (priv == "?" && a == 25) cursor_visible_ = true;
@@ -664,11 +794,12 @@ void Vt::csi_dispatch() {
                 else if (priv == "?" && a == 2026) sync_output_ = true;
                 else if (priv == "?" && a == 6) origin_mode_ = true;
                 else if (priv == "?" && a == 7) wraparound_ = true;
-                else if (a == 25) cursor_visible_ = true;
+                else if (priv.empty() && a == 25) cursor_visible_ = true;
             }
             break;
         }
         case 'l': {
+            if (!fin.empty() || (!priv.empty() && priv != "?")) break;
             for (int a : args) {
                 if (priv == "?" && a == 1) app_cursor_ = false;
                 else if (priv == "?" && a == 25) cursor_visible_ = false;
@@ -680,7 +811,7 @@ void Vt::csi_dispatch() {
                 else if (priv == "?" && a == 2026) sync_output_ = false;
                 else if (priv == "?" && a == 6) origin_mode_ = false;
                 else if (priv == "?" && a == 7) wraparound_ = false;
-                else if (a == 25) cursor_visible_ = false;
+                else if (priv.empty() && a == 25) cursor_visible_ = false;
             }
             break;
         }
@@ -689,6 +820,7 @@ void Vt::csi_dispatch() {
     }
     params_.clear();
     inter_.clear();
+    csi_invalid_ = false;
 }
 
 void Vt::escape_dispatch(uint8_t b) {
@@ -796,7 +928,7 @@ void Vt::feed(std::string_view bytes) {
                 break;
 
             case State::Escape:
-                if (b == '[') { state_ = State::Csi; params_.clear(); inter_.clear(); }
+                if (b == '[') { state_ = State::Csi; params_.clear(); inter_.clear(); csi_invalid_ = false; }
                 else if (b == ']') { state_ = State::Osc; osc_data_.clear(); }
                 else if (b == 'P') { state_ = State::Dcs; dcs_data_.clear(); }
                 else if (b >= 0x20 && b <= 0x2F) { inter_ += (char)b; }
@@ -807,6 +939,7 @@ void Vt::feed(std::string_view bytes) {
             case State::Csi:
                 if (b >= 0x30 && b <= 0x3F) {
                     // Parameter-Bytes: Ziffern, ':;<=>?' — '?' markiert DEC-privat
+                    if (!inter_.empty()) csi_invalid_ = true;
                     params_ += (char)b;
                 } else if (b >= 0x20 && b <= 0x2F) {
                     inter_ += (char)b; // Intermediates: "$" etc.

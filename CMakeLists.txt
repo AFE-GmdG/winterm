@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(winterm
-    VERSION 1.0.2
+    VERSION 1.0.3
     DESCRIPTION "Natives Windows-Terminal: ConPTY + DirectWrite + D3D11"
     LANGUAGES CXX RC)
 

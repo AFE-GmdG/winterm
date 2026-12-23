@@ -13,6 +13,12 @@ Format:
 
 ---
 
+## v1.0.3 — 2026-12-23 — Bugfix-Release (bug_008)
+
+- **CSI Private-/Intermediate-Gating & SGR-Subparameter (`bug_008`):** Führende Private-Prefixe (`<`, `=`, `>`, `?`) und Intermediate-Bytes werden in `Vt::csi_dispatch()` sauber getrennt; ungültige CSI-Sequenzen verworfen und Standard-CSI-Befehle inkl. SGR (`m`) strikt gegatet. Verhindert unterstrichene Leerzeichen in Vim/TUIs durch `\x1B[?4m`, `\x1B[>4;2m` und `\x1B[0%m`, korrigiert DA2 (`CSI > c`), unterstützt SGR-Subparameter (`4:0`..`4:5`, `38:2::r:g:b`) ohne Sequenz-Leaks und ignoriert SGR `58`.
+
+---
+
 ## v1.0.2 — 2026-12-21 — Bugfix-Release (bug_002 – bug_007)
 
 - **Glyphen-Atlas-Eviction (`bug_002`):** Kontrollierter Reset + `atlas_generation` bei vollem `2048×2048`-Atlas (`src/render/text.cpp`, `grid_renderer.cpp`), sodass nach tausenden seltenen Unicode-Glyphen keine Zeichen/Emojis mehr fehlen.

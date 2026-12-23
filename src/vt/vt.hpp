@@ -180,8 +180,7 @@ private:
     std::string inter_;                // CSI-Intermediates (<=>?)
     std::string osc_data_;             // OSC-Nutzdaten
     std::string dcs_data_;
-    int pending_sgr_ = -1;             // 38/48/5 erwartet Farbangaben
-    std::vector<int> pending_parts_;   // Sammelteiler für 38;2;r;g;b
+    bool csi_invalid_ = false;         // ungültige CSI-Sequenz (z. B. Parameter nach Intermediate)
     std::function<void(std::string_view)> on_sequence_;
     std::function<void(int, int)> on_resize_;
     std::function<void(std::string_view)> on_respond_;

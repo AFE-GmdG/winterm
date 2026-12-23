@@ -74,3 +74,4 @@ Dateibasiertes DevOps-Board. **Pflege-Regeln:**
 | [bug_005](bugs/bug_005_backspace_del_mapping.md) | Backspace sendet `0x08` (`BS`) statt `0x7F` (`DEL`) | `bugfixes-002-005` | `done` (v1.0.2) |
 | [bug_006](bugs/bug_006_lf_resets_column.md) | `LF` (`\n`) setzt Cursor-Spalte auf `0` (`cud1=^J`) | `bugfixes-002-005` | `done` (v1.0.2) |
 | [bug_007](bugs/bug_007_selection_with_wheel_scroll.md) | Markieren + gleichzeitiges Mausrad-Scrollen | `bugfixes-002-005` | `done` (v1.0.2) |
+| [bug_008](bugs/bug_008_csi_private_intermediate_sgr.md) | Unterstrichene Leerzeichen in Vim/TUIs (`CSI ? 4 m` / Private-CSI-Gating) | `bug-008` | `done` (v1.0.3) |
