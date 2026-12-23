@@ -13,6 +13,13 @@ Format:
 
 ---
 
+## v1.0.4 — 2026-12-23 — Bugfix-Release (bug_009 – bug_010)
+
+- **Font-Fallback Negative-Caching, COM-Leak & `[TRACE]`-Logging (`bug_009`):** Fehlende Unicode-Codepoints werden in `Text::fallback_face()` (`nullptr`) und `Text::glyph()` (leerer Sentinel) gecacht statt in jedem Render-Frame neu gesucht; überflüssiges `AddRef()` nach `CreateFontFace()` in allen drei Fallback-Pfaden entfernt; Per-Codepoint-Fallback-Logs auf `[TRACE]` verschoben.
+- **`U+`-Hex-Format & `IDWriteRenderingParams` (`bug_010`):** `pack_glyph` und `MapCharacters` formatieren Codepoints konsistent als `U+%04X` statt dezimal; `Text::init()` übergibt `IDWriteRenderingParams` an `GetRecommendedRenderingMode` (ohne `0x80070057`-Startwarnung).
+
+---
+
 ## v1.0.3 — 2026-12-23 — Bugfix-Release (bug_008)
 
 - **CSI Private-/Intermediate-Gating & SGR-Subparameter (`bug_008`):** Führende Private-Prefixe (`<`, `=`, `>`, `?`) und Intermediate-Bytes werden in `Vt::csi_dispatch()` sauber getrennt; ungültige CSI-Sequenzen verworfen und Standard-CSI-Befehle inkl. SGR (`m`) strikt gegatet. Verhindert unterstrichene Leerzeichen in Vim/TUIs durch `\x1B[?4m`, `\x1B[>4;2m` und `\x1B[0%m`, korrigiert DA2 (`CSI > c`), unterstützt SGR-Subparameter (`4:0`..`4:5`, `38:2::r:g:b`) ohne Sequenz-Leaks und ignoriert SGR `58`.

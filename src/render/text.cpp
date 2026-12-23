@@ -35,6 +35,12 @@ std::string hr_str(HRESULT h) {
     return buf;
 }
 
+std::string hex_cp(uint32_t cp) {
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "U+%04X", cp);
+    return buf;
+}
+
 // IIDs manuell (Project-Konvention, s. auch Guiddef-Hinweis unten): mingw's
 // DEFINE_GUID ist im GCC-Pfad nur eine Deklaration OHNE Initialisator
 // (guiddef.h) → nicht linkbar. Werte aus dwrite.h / dwrite_2.h.
@@ -311,8 +317,11 @@ bool Text::init(ID3D11Device* device, const TextConfig& cfg, std::string* error)
     // CreateGlyphRunAnalysis lehnt DWRITE_RENDERING_MODE_DEFAULT ab (→ immer
     // E_INVALIDARG). Konkreten Mode ermitteln + passende Textur wählen. ---
     DWRITE_RENDERING_MODE rec = DWRITE_RENDERING_MODE_DEFAULT;
+    IDWriteRenderingParams* rparams = nullptr;
+    factory_->CreateRenderingParams(&rparams);
     const HRESULT rhr = faces_[NORMAL]->GetRecommendedRenderingMode(
-        em_px_, 1.0f, DWRITE_MEASURING_MODE_NATURAL, nullptr, &rec);
+        em_px_, 1.0f, DWRITE_MEASURING_MODE_NATURAL, rparams, &rec);
+    if (rparams) rparams->Release();
     if (FAILED(rhr) || rec == DWRITE_RENDERING_MODE_DEFAULT) {
         if (FAILED(rhr))
             log::warn("dwrite: GetRecommendedRenderingMode " + hr_str(rhr) + " — NATURAL_SYMMETRIC");
@@ -677,7 +686,7 @@ bool Text::pack_glyph(CacheEntry& e, IDWriteFontFace* face, Style style) {
     UINT16 gi = 0;
     HRESULT ghr = face->GetGlyphIndices(&cp, 1, &gi);
     if (FAILED(ghr) || gi == 0) {
-        if (!quiet) { log::info("pack_glyph U+" + std::to_string(cp) + ": GetGlyphIndices " + hr_str(ghr) + " gi=" + std::to_string(gi)); ++fail_logged_; }
+        if (!quiet) { log::trace("pack_glyph " + hex_cp(cp) + ": GetGlyphIndices " + hr_str(ghr) + " gi=" + std::to_string(gi)); ++fail_logged_; }
         return false;
     }
 
@@ -729,7 +738,6 @@ IDWriteFontFace* Text::fallback_face(uint32_t cp) {
                 UINT16 gi = 0;
                 if (SUCCEEDED(f->GetGlyphIndices(&cp, 1, &gi)) && gi != 0) {
                     found = f;
-                    f->AddRef();
                     std::snprintf(how, sizeof(how), "IDWriteFontFallback (scale %.2f)", scale);
                 } else {
                     f->Release(); // zugeordnete Family kennt den Glyphen doch nicht
@@ -737,7 +745,7 @@ IDWriteFontFace* Text::fallback_face(uint32_t cp) {
             }
             mapped->Release();
         } else {
-            log::info("font-fallback: MapCharacters U+" + std::to_string(cp) + " " + hr_str(hr));
+            log::trace("font-fallback: MapCharacters " + hex_cp(cp) + " " + hr_str(hr));
         }
     }
 
@@ -759,7 +767,6 @@ IDWriteFontFace* Text::fallback_face(uint32_t cp) {
                     UINT16 gi = 0;
                     if (SUCCEEDED(f->GetGlyphIndices(&cp, 1, &gi)) && gi != 0) {
                         found = f;
-                        f->AddRef();
                         std::snprintf(how, sizeof(how), "kuratierte Liste '%s'",
                                       to_utf8(kFallbackFamilies[i]).c_str());
                     } else {
@@ -787,7 +794,6 @@ IDWriteFontFace* Text::fallback_face(uint32_t cp) {
                     UINT16 gi = 0;
                     if (SUCCEEDED(f->GetGlyphIndices(&cp, 1, &gi)) && gi != 0) {
                         found = f;
-                        f->AddRef();
                         IDWriteLocalizedStrings* names = nullptr;
                         std::string fname = "?";
                         if (SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
@@ -812,9 +818,9 @@ IDWriteFontFace* Text::fallback_face(uint32_t cp) {
     if (found) {
         owned_faces_.push_back(found);
         fb_cache_[cp] = found;
-        char cpbuf[24];
-        std::snprintf(cpbuf, sizeof(cpbuf), "U+%04X", cp);
-        log::info(std::string("font-fallback: ") + cpbuf + " via " + how);
+        log::trace("font-fallback: " + hex_cp(cp) + " via " + how);
+    } else {
+        fb_cache_[cp] = nullptr;
     }
     return found;
 }
@@ -838,7 +844,12 @@ const Glyph* Text::glyph(uint32_t cp, bool bold, bool italic) {
     if (!face || !pack_glyph(e, face, style)) {
         // Familien-Face kennt den Glyphen nicht → Fallback-Kette.
         IDWriteFontFace* fb = fallback_face(cp);
-        if (!fb || !pack_glyph(e, fb, style)) return nullptr;
+        if (!fb || !pack_glyph(e, fb, style)) {
+            // Negative-Caching: leeren Sentinel ablegen, damit fehlende
+            // Codepoints nicht in jedem Frame erneut gesucht werden.
+            e.glyph = {};
+            e.face = nullptr;
+        }
     }
 
     const size_t idx = entries_.size();
